@@ -97,7 +97,7 @@ def load_api_config():
     if API_CONFIG_PATH.exists():
         with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
             return json.load(f)
-    return {"enabled": False, "provider": "deepseek", "api_key": "", "base_url": "", "model": ""}
+    return {"enabled": False, "provider": "agnes", "api_key": "", "base_url": "https://apihub.agnes-ai.com/v1", "model": "agnes-2.0-flash"}
 
 
 def save_api_config(api_config):
@@ -819,24 +819,49 @@ def main():
 
         api_config = load_api_config()
 
+        # 免费 API 推荐提示
+        st.markdown("""
+        <div style="background: #dbeafe; border-left: 4px solid #3b82f6; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px;">
+            <p style="color: #1e40af; margin: 0;"><b>🎁 免费 API 推荐：Agnes AI</b></p>
+            <p style="color: #1e40af; margin: 8px 0 0 0; font-size: 0.9em;">
+            Agnes AI 提供<b>无限期、不限量、完全免费</b>的大模型 API，兼容 OpenAI 协议，开箱即用。<br>
+            👉 <a href="https://agnes-ai.com/" target="_blank">点击注册 Agnes AI</a>，登录后在控制台创建 API Key 即可使用。<br>
+            <b>体验步骤：</b>下方选择「Agnes AI（免费推荐）」→ 填入你的 API Key → 启用 → 保存
+            </p>
+        </div>
+        """, unsafe_allow_html=True)
+
         col_api1, col_api2 = st.columns(2)
         with col_api1:
             api_enabled = st.checkbox("启用大模型API", value=api_config.get("enabled", False))
+            provider_options = ["agnes", "deepseek", "openai", "anthropic", "custom"]
+            provider_labels = {
+                "agnes": "Agnes AI（免费推荐）",
+                "deepseek": "DeepSeek",
+                "openai": "OpenAI",
+                "anthropic": "Anthropic (Claude)",
+                "custom": "自定义",
+            }
+            current_provider = api_config.get("provider", "agnes")
+            provider_idx = provider_options.index(current_provider) if current_provider in provider_options else 0
             provider = st.selectbox(
                 "API服务商类型",
-                ["deepseek", "openai", "anthropic", "custom"],
-                index=["deepseek", "openai", "anthropic", "custom"].index(api_config.get("provider", "deepseek")),
+                provider_options,
+                index=provider_idx,
+                format_func=lambda x: provider_labels.get(x, x),
             )
             api_key = st.text_input("API Key", value=api_config.get("api_key", ""), type="password")
 
         with col_api2:
             default_urls = {
+                "agnes": "https://apihub.agnes-ai.com/v1",
                 "deepseek": "https://api.deepseek.com/v1",
                 "openai": "https://api.openai.com/v1",
                 "anthropic": "https://api.anthropic.com",
                 "custom": "",
             }
             default_models = {
+                "agnes": "agnes-2.0-flash",
                 "deepseek": "deepseek-chat",
                 "openai": "gpt-4o-mini",
                 "anthropic": "claude-3-5-sonnet-20241022",
@@ -846,6 +871,7 @@ def main():
             model = st.text_input("模型名称", value=api_config.get("model", default_models.get(provider, "")))
 
             st.markdown("**常见配置参考：**")
+            st.markdown("- **Agnes AI**（免费推荐，OpenAI兼容）：`https://apihub.agnes-ai.com/v1`，模型 `agnes-2.0-flash`")
             st.markdown("- **DeepSeek**（OpenAI兼容）：`https://api.deepseek.com/v1`，模型 `deepseek-chat`")
             st.markdown("- **OpenAI**（OpenAI兼容）：`https://api.openai.com/v1`，模型 `gpt-4o-mini`")
             st.markdown("- **Anthropic**（Claude）：`https://api.anthropic.com`，模型 `claude-3-5-sonnet-20241022`")

@@ -23,8 +23,10 @@ api_config.json
 user_config.json
 data/database/*.sqlite
 data/database/*.sqlite-journal
-data/logs/*
-data/reports/*
+data/logs/
+data/reports/
+data/logs_*/
+data/reports_*/
 
 # 保留目录结构（.gitkeep 不忽略）
 !data/database/.gitkeep

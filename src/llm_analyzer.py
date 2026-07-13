@@ -51,7 +51,7 @@ def analyze_with_llm(raw_text, config, api_config):
     provider = api_config.get("provider", "openai")
 
     try:
-        if provider in ("openai", "deepseek", "custom"):
+        if provider in ("openai", "deepseek", "agnes", "custom"):
             return _call_openai_compatible(raw_text, system_prompt, api_config, config)
         elif provider == "anthropic":
             return _call_anthropic(raw_text, system_prompt, api_config, config)
