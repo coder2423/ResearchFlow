@@ -43,12 +43,16 @@ def get_workspace_id():
     优先级：URL query param > session_state > 新生成。
     通过 URL ?workspace=xxxx 可以恢复或分享工作区。
     """
-    # 1. 从 URL query param 读取
-    query_params = st.query_params
-    if "workspace" in query_params:
-        ws_id = query_params["workspace"]
-        st.session_state["workspace_id"] = ws_id
-        return ws_id
+    # 1. 从 URL query param 读取（防御性处理，兼容不同 Streamlit 版本）
+    try:
+        query_params = st.query_params
+        if "workspace" in query_params:
+            ws_id = query_params["workspace"]
+            if ws_id:
+                st.session_state["workspace_id"] = ws_id
+                return ws_id
+    except Exception:
+        pass
 
     # 2. 从 session_state 读取
     if "workspace_id" in st.session_state:
@@ -324,7 +328,12 @@ def main():
     config["data"]["logs_dir"] = f"data/logs_{workspace_id}"
     config["data"]["reports_dir"] = f"data/reports_{workspace_id}"
 
-    init_db(config)
+    # 初始化数据库（防御性处理，避免云端环境目录权限问题导致崩溃）
+    try:
+        init_db(config)
+    except Exception as e:
+        st.error(f"数据库初始化失败：{e}")
+        st.stop()
 
     st.markdown(
         """
@@ -340,25 +349,25 @@ def main():
     with st.sidebar:
         st.markdown("## 👤 当前工作区")
         st.markdown(f"**ID：** `{workspace_id}`")
-        st.caption("💡 复制下方链接可保存或分享你的工作区")
-        # 生成带 workspace 参数的链接
-        try:
-            share_url = st.query_params.copy()
-            share_url = f"?workspace={workspace_id}"
-            st.code(f"{share_url}", language="text")
-        except Exception:
-            st.caption(f"工作区参数：workspace={workspace_id}")
+        st.caption("💡 记住此 ID 可恢复你的工作区")
+        st.code(f"workspace={workspace_id}", language="text")
 
         col_ws1, col_ws2 = st.columns(2)
         with col_ws1:
-            if st.button("🔗 固定工作区", use_container_width=True, help="将当前工作区写入URL，方便保存书签"):
-                st.query_params["workspace"] = workspace_id
-                st.success("已固定，可收藏当前网址")
+            if st.button("🔗 固定到URL", use_container_width=True, help="将工作区写入网址，方便收藏"):
+                try:
+                    st.query_params["workspace"] = workspace_id
+                    st.success("已固定，可收藏网址")
+                except Exception:
+                    st.warning("当前环境不支持URL固定，请记住工作区ID")
         with col_ws2:
-            if st.button("🆕 新建工作区", use_container_width=True, help="创建一个全新的空白工作区"):
+            if st.button("🆕 新建工作区", use_container_width=True, help="创建全新的空白工作区"):
                 new_id = secrets.token_hex(3).upper()
                 st.session_state["workspace_id"] = new_id
-                st.query_params["workspace"] = new_id
+                try:
+                    st.query_params["workspace"] = new_id
+                except Exception:
+                    pass
                 st.rerun()
         st.markdown("---")
 
