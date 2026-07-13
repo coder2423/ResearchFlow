@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# 虚拟环境
+venv/
+.venv/
+env/
+ENV/
+
+# Streamlit
+.streamlit/secrets.toml
+
+# 用户敏感数据（部署到云端时不提交本地数据）
+api_config.json
+user_config.json
+data/database/*.sqlite
+data/database/*.sqlite-journal
+data/logs/*
+data/reports/*
+
+# 保留目录结构（.gitkeep 不忽略）
+!data/database/.gitkeep
+!data/logs/.gitkeep
+!data/reports/.gitkeep
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 操作系统
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+
+# 临时文件
+*.tmp
+*.bak

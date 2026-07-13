@@ -1,0 +1,100 @@
+# ResearchFlow 配置文件
+
+# 数据存储配置
+data:
+  logs_dir: "data/logs"
+  reports_dir: "data/reports"
+  database_path: "data/database/research_logs.sqlite"
+
+# 研究主线（用户可自定义，不涉及具体研究领域）
+main_lines:
+  小论文撰写:
+    description: "围绕期刊/会议论文的撰写与投稿"
+    color: "#2563eb"
+  实验室项目:
+    description: "实验室合作项目或工程任务"
+    color: "#059669"
+  毕业论文:
+    description: "学位论文的撰写与推进"
+    color: "#7c3aed"
+  课程学习:
+    description: "课程作业与学习提升"
+    color: "#db2777"
+  其他:
+    description: "未归类的工作"
+    color: "#64748b"
+
+# 工作方向（科研活动的几个大方向）
+directions:
+  论文阅读:
+    description: "文献调研与阅读"
+    icon: "📖"
+    color: "#3b82f6"
+    keywords: ["论文", "文献", "阅读", "paper", "review", "综述", "期刊", "reading", "查文献", "参考文献"]
+  算法仿真:
+    description: "算法设计与仿真验证"
+    icon: "🔬"
+    color: "#8b5cf6"
+    keywords: ["算法", "仿真", "模型", "训练", "网络", "迭代", "收敛", "优化", "simulation", "求解", "参数", "调整", "改进算法", "设计"]
+  实验验证:
+    description: "实验测试与结果验证"
+    icon: "🧪"
+    color: "#10b981"
+    keywords: ["实验", "测试", "验证", "数据集", "对比实验", "ablation", "测量", "采集", "工况", "结果", "效果"]
+  论文撰写:
+    description: "论文写作与修改"
+    icon: "✍️"
+    color: "#f59e0b"
+    keywords: ["撰写", "写作", "写论文", "初稿", "修改", "投稿", "submission", "回复审稿", "润色", "章节"]
+  数据处理:
+    description: "数据清洗与可视化"
+    icon: "📊"
+    color: "#06b6d4"
+    keywords: ["数据", "预处理", "清洗", "标注", "annotation", "绘图", "可视化", "图表", "整理数据", "导出"]
+  代码开发:
+    description: "编程与代码实现"
+    icon: "💻"
+    color: "#ec4899"
+    keywords: ["代码", "编程", "Python脚本", "MATLAB脚本", "实现", "debug", "调试", "函数", "重构", "代码修改", "编写代码", "开发"]
+  问题讨论:
+    description: "导师交流与组会汇报"
+    icon: "💬"
+    color: "#ef4444"
+    keywords: ["导师", "讨论", "反馈", "建议", "组会", "汇报", "PPT", "周报", "交流", "请教"]
+
+# 主线识别关键词
+main_line_keywords:
+  小论文撰写: ["小论文", "期刊论文", "投稿", "submission", "会议论文", "paper", "审稿", "论文撰写"]
+  实验室项目: ["实验室项目", "项目", "实验室", "合作", "工程", "横向", "纵向", "课题"]
+  毕业论文: ["毕业论文", "大论文", "学位论文", "毕业"]
+  课程学习: ["课程作业", "上课", "考试", "复习备考", "课程设计"]
+
+# 问题识别关键词
+problem_keywords:
+  - "问题"
+  - "bug"
+  - "错误"
+  - "不收敛"
+  - "噪声"
+  - "偏差"
+  - "异常"
+  - "失败"
+  - "卡住"
+  - "不清楚"
+  - "待解决"
+  - "困难"
+  - "瓶颈"
+  - "风险"
+
+# 计划识别关键词
+plan_keywords:
+  - "计划"
+  - "下一步"
+  - "明天"
+  - "后续"
+  - "准备"
+  - "接下来"
+  - "需要"
+  - "将要"
+  - "打算"
+  - "下周"
