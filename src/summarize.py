@@ -3,6 +3,28 @@ import re
 from collections import Counter
 
 
+def _normalized(text):
+    """统一大小写和空白，供本地关键词匹配使用。"""
+    return re.sub(r"\s+", "", str(text).lower())
+
+
+def _keyword_score(text, keyword):
+    """长短语权重高于宽泛单词，同时保留重复出现带来的信号。"""
+    haystack = _normalized(text)
+    needle = _normalized(keyword)
+    if not needle:
+        return 0
+    hits = haystack.count(needle)
+    if not hits:
+        return 0
+    weight = 1
+    if len(needle) >= 4:
+        weight += 1
+    if len(needle) >= 7:
+        weight += 1
+    return hits * weight
+
+
 def split_sentences(text):
     """将文本拆分为句子"""
     sentences = re.split(r"[。\n！!？?；;]", text)
@@ -10,14 +32,13 @@ def split_sentences(text):
 
 
 def identify_main_lines(text, config):
-    """识别今日工作所属的研究主线（可多个）"""
+    """按用户当前配置识别研究主线；每次调用都读取最新关键词。"""
     main_line_keywords = config.get("main_line_keywords", {})
     scores = {}
 
     for line_name, keywords in main_line_keywords.items():
-        score = 0
-        for keyword in keywords:
-            score += text.lower().count(keyword.lower())
+        score = sum(_keyword_score(text, keyword) for keyword in keywords)
+        score += _keyword_score(text, line_name) * 2
         if score > 0:
             scores[line_name] = score
 
@@ -31,33 +52,34 @@ def identify_main_lines(text, config):
     return top_lines if top_lines else ["其他"]
 
 
-def classify_sentence_to_direction(sentence, config):
-    """
-    将单个句子分类到最匹配的方向
-    只在明确匹配时返回方向，否则返回None（不强行分配）
-    """
+def score_sentence_directions(sentence, config):
+    """返回一个句子对各研究方向的可解释匹配分数。"""
     directions = config.get("directions", {})
-    best_dir = None
-    best_score = 0
-    second_score = 0
-
+    scores = {}
     for dir_name, dir_config in directions.items():
         keywords = dir_config.get("keywords", [])
-        score = 0
-        for kw in keywords:
-            if kw.lower() in sentence.lower():
-                score += 1
-        if score > best_score:
-            second_score = best_score
-            best_score = score
-            best_dir = dir_name
-        elif score > second_score:
-            second_score = score
+        score = sum(_keyword_score(sentence, keyword) for keyword in keywords)
+        score += _keyword_score(sentence, dir_name) * 2
+        if score:
+            scores[dir_name] = score
+    return scores
 
-    # 只有当匹配分数足够高时才分配（至少匹配2个关键词，或明显领先）
-    if best_score >= 2 or (best_score >= 1 and best_score > second_score):
-        return best_dir
-    return None
+
+def classify_sentence_to_directions(sentence, config):
+    """允许同一句科研记录进入最多两个明确相关方向，减少强制单标签造成的信息损失。"""
+    scores = score_sentence_directions(sentence, config)
+    if not scores:
+        return []
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    best_score = ranked[0][1]
+    selected = [name for name, score in ranked if score >= max(1, best_score * 0.65)][:2]
+    return selected
+
+
+def classify_sentence_to_direction(sentence, config):
+    """兼容旧调用：返回最高分方向。"""
+    selected = classify_sentence_to_directions(sentence, config)
+    return selected[0] if selected else None
 
 
 def classify_sentences(text, config):
@@ -66,8 +88,7 @@ def classify_sentences(text, config):
     classified = {}
 
     for sentence in sentences:
-        dir_name = classify_sentence_to_direction(sentence, config)
-        if dir_name:
+        for dir_name in classify_sentence_to_directions(sentence, config):
             if dir_name not in classified:
                 classified[dir_name] = []
             if sentence not in classified[dir_name]:
@@ -79,7 +100,9 @@ def classify_sentences(text, config):
 def extract_optimization_points(text, config):
     """提取待优化之处（替代原来的问题与风险）"""
     sentences = split_sentences(text)
-    problem_keywords = config.get("problem_keywords", [])
+    problem_keywords = list(config.get("problem_keywords", [])) + [
+        "波动", "偏低", "不稳定", "内存占用", "尚未", "还没", "缺少", "原因还不清楚"
+    ]
     points = []
 
     for sentence in sentences:
@@ -290,6 +313,64 @@ def generate_overall_assessment(directions_summary, optimization_points, main_li
     return "，".join(parts) + "。"
 
 
+def build_research_insights(raw_text, next_plan=None):
+    """从原始记录中建立产出、证据与可复现性检查，不依赖外部模型。"""
+    sentences = split_sentences(raw_text)
+    achievement_pattern = re.compile(r"完成|实现|得到|产出|提交|整理|绘制|撰写|验证|复现")
+    evidence_pattern = re.compile(r"\d+(?:\.\d+)?%?|结果|指标|误差|准确率|损失|图|表|数据|对比|提升|降低|收敛")
+
+    achievements = []
+    evidence = []
+    for sentence in sentences:
+        condensed = condense_sentence(sentence)
+        if not condensed:
+            continue
+        if achievement_pattern.search(sentence) and condensed not in achievements:
+            achievements.append(condensed[:80])
+        if evidence_pattern.search(sentence) and condensed not in evidence:
+            evidence.append(condensed[:80])
+
+    reproducibility_checks = {
+        "数据来源": bool(re.search(r"数据集|数据来源|采集|样本", raw_text)),
+        "实验配置": bool(re.search(r"配置|环境|参数|超参数|版本", raw_text)),
+        "随机性控制": bool(re.search(r"随机种子|seed|重复实验", raw_text, re.I)),
+        "量化指标": bool(re.search(r"\d+(?:\.\d+)?%?|误差|准确率|损失|指标|耗时", raw_text)),
+        "代码留痕": bool(re.search(r"提交|commit|版本|仓库|脚本|代码", raw_text, re.I)),
+        "文件归档": bool(re.search(r"保存|归档|路径|文件|导出", raw_text)),
+    }
+    reproducibility_score = round(sum(reproducibility_checks.values()) / len(reproducibility_checks) * 100)
+
+    plans = next_plan or []
+    plan_text = " ".join(plans)
+    plan_dimensions = [
+        bool(re.search(r"完成|补充|验证|整理|撰写|复现|分析|对比|检查", plan_text)),
+        bool(re.search(r"论文|代码|实验|数据|图|表|章节|模型|参数", plan_text)),
+        bool(re.search(r"明天|下周|本周|周[一二三四五六日]|\d+天|月底", plan_text)),
+        bool(re.search(r"\d+|指标|结果|初稿|清单|报告|图表", plan_text)),
+    ]
+    plan_clarity = round(sum(plan_dimensions) / len(plan_dimensions) * 100) if plans else 0
+
+    gaps = [name for name, present in reproducibility_checks.items() if not present]
+    return {
+        "achievements": achievements[:5],
+        "evidence": evidence[:5],
+        "reproducibility_score": reproducibility_score,
+        "plan_clarity": plan_clarity,
+        "missing_reproducibility": gaps[:4],
+    }
+
+
+def enrich_summary_with_local_insights(raw_text, summary_data):
+    """为本地或 AI 总结统一补充可解释的科研质量指标。"""
+    insights = build_research_insights(raw_text, summary_data.get("next_plan", []))
+    summary_data["insights"] = insights
+    stats = summary_data.setdefault("stats", {})
+    stats["evidence_count"] = len(insights["evidence"])
+    stats["reproducibility_score"] = insights["reproducibility_score"]
+    stats["plan_clarity"] = insights["plan_clarity"]
+    return summary_data
+
+
 def summarize_daily(raw_text, config, log_date=None):
     """对每日日志进行深度提炼与内容生成"""
     main_lines = identify_main_lines(raw_text, config)
@@ -307,9 +388,6 @@ def summarize_daily(raw_text, config, log_date=None):
 
     optimization_points = extract_optimization_points(raw_text, config)
     next_plan = extract_plans(raw_text, config)
-    if not next_plan:
-        next_plan = ["继续推进当前研究任务"]
-
     overall = generate_overall_assessment(directions_summary, optimization_points, main_lines)
 
     total_points = sum(len(d["points"]) for d in directions_summary.values())
@@ -318,13 +396,18 @@ def summarize_daily(raw_text, config, log_date=None):
         for dir_name, data in directions_summary.items():
             direction_ratio[dir_name] = round(len(data["points"]) / total_points, 2)
 
+    all_sentences = split_sentences(raw_text)
+    classified_sentences = {sentence for sentences in classified.values() for sentence in sentences}
+    coverage = round(len(classified_sentences) / len(all_sentences) * 100) if all_sentences else 0
     stats = {
         "total_directions": len(directions_summary),
         "total_points": total_points,
         "direction_ratio": direction_ratio,
+        "classification_coverage": coverage,
+        "unclassified_sentences": max(0, len(all_sentences) - len(classified_sentences)),
     }
 
-    return {
+    summary_data = {
         "main_lines": main_lines,
         "main_line": main_lines[0] if main_lines else "其他",
         "main_line_info": config["main_lines"].get(main_lines[0] if main_lines else "其他", {}),
@@ -334,6 +417,7 @@ def summarize_daily(raw_text, config, log_date=None):
         "next_plan": next_plan,
         "stats": stats,
     }
+    return enrich_summary_with_local_insights(raw_text, summary_data)
 
 
 def format_daily_summary_md(summary_data, log_date, raw_text):
@@ -404,6 +488,9 @@ def format_daily_summary_md(summary_data, log_date, raw_text):
 
 - 涉及方向数：{summary_data['stats']['total_directions']}
 - 提炼要点数：{summary_data['stats']['total_points']}
+- 证据性记录数：{summary_data['stats'].get('evidence_count', 0)}
+- 可复现性完整度：{summary_data['stats'].get('reproducibility_score', 0)}%
+- 计划清晰度：{summary_data['stats'].get('plan_clarity', 0)}%
 
 ---
 

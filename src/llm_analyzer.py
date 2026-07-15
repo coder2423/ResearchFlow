@@ -2,6 +2,18 @@
 import json
 import requests
 
+from src.security import MAX_LOG_CHARS, validate_api_endpoint
+
+
+def _validate_request(raw_text, api_config):
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return False, "日志内容不能为空"
+    if len(raw_text) > MAX_LOG_CHARS:
+        return False, f"日志内容不能超过 {MAX_LOG_CHARS} 个字符"
+    if not api_config.get("api_key"):
+        return False, "未配置 API Key"
+    return validate_api_endpoint(api_config.get("base_url", ""), api_config.get("model", ""))
+
 
 def analyze_with_llm(raw_text, config, api_config):
     """
@@ -14,8 +26,9 @@ def analyze_with_llm(raw_text, config, api_config):
         "model": "..."
     }
     """
-    if not api_config.get("api_key"):
-        return None
+    valid, message = _validate_request(raw_text, api_config)
+    if not valid:
+        return {"error": message}
 
     main_lines = list(config.get("main_lines", {}).keys())
     directions = list(config.get("directions", {}).keys())
@@ -81,7 +94,7 @@ def _call_openai_compatible(raw_text, system_prompt, api_config, config):
         "temperature": 0.3,
     }
 
-    response = requests.post(url, headers=headers, json=payload, timeout=60)
+    response = requests.post(url, headers=headers, json=payload, timeout=(10, 60), allow_redirects=False)
     response.raise_for_status()
     result = response.json()
     content = result["choices"][0]["message"]["content"]
@@ -110,7 +123,7 @@ def _call_anthropic(raw_text, system_prompt, api_config, config):
         ],
     }
 
-    response = requests.post(url, headers=headers, json=payload, timeout=60)
+    response = requests.post(url, headers=headers, json=payload, timeout=(10, 60), allow_redirects=False)
     response.raise_for_status()
     result = response.json()
     content = result["content"][0]["text"]
@@ -128,6 +141,32 @@ def _parse_llm_response(content, config):
         content = content.strip()
 
     parsed = json.loads(content)
+    if not isinstance(parsed, dict):
+        raise ValueError("模型返回格式不是 JSON 对象")
+
+    allowed_directions = set(config.get("directions", {}))
+    directions = parsed.get("directions", {})
+    if not isinstance(directions, dict):
+        directions = {}
+    clean_directions = {}
+    for name, data in directions.items():
+        if name not in allowed_directions or not isinstance(data, dict):
+            continue
+        points = data.get("points", [])
+        notes = data.get("notes", [])
+        clean_directions[str(name)[:50]] = {
+            "points": [str(value)[:500] for value in points[:20]] if isinstance(points, list) else [],
+            "notes": [str(value)[:500] for value in notes[:20]] if isinstance(notes, list) else [],
+        }
+    parsed["directions"] = clean_directions
+
+    allowed_lines = set(config.get("main_lines", {}))
+    main_lines = parsed.get("main_lines", [])
+    parsed["main_lines"] = [line for line in main_lines if line in allowed_lines][:2] or ["其他"]
+    for field in ("optimization_points", "next_plan"):
+        values = parsed.get(field, [])
+        parsed[field] = [str(value)[:500] for value in values[:20]] if isinstance(values, list) else []
+    parsed["overall"] = str(parsed.get("overall", ""))[:1000]
 
     # 补充统计信息
     total_points = sum(len(d.get("points", [])) for d in parsed.get("directions", {}).values())
@@ -150,7 +189,7 @@ def _parse_llm_response(content, config):
 def analyze_weekly_with_llm(week_logs, config, api_config):
     """使用大模型对一周的日志进行深度分析生成周报"""
     if not api_config.get("api_key"):
-        return None
+        return {"error": "未配置 API Key"}
 
     main_lines = list(config.get("main_lines", {}).keys())
     directions = list(config.get("directions", {}).keys())
@@ -161,6 +200,10 @@ def analyze_weekly_with_llm(week_logs, config, api_config):
         logs_summary.append(f"【{log['date']}】\n{log['raw_text']}")
 
     logs_text = "\n\n".join(logs_summary)
+
+    valid, message = _validate_request(logs_text, api_config)
+    if not valid:
+        return {"error": message}
 
     system_prompt = f"""你是一个科研周报分析助手。请对用户本周的每日科研日志进行深度分析和提炼总结，生成一份结构化的周报。
 
@@ -193,7 +236,7 @@ def analyze_weekly_with_llm(week_logs, config, api_config):
     provider = api_config.get("provider", "openai")
 
     try:
-        if provider in ("openai", "deepseek", "custom"):
+        if provider in ("openai", "deepseek", "agnes", "custom"):
             return _call_openai_compatible(logs_text, system_prompt, api_config, config)
         elif provider == "anthropic":
             return _call_anthropic(logs_text, system_prompt, api_config, config)
@@ -203,15 +246,63 @@ def analyze_weekly_with_llm(week_logs, config, api_config):
         return {"error": str(e)}
 
 
+def analyze_monthly_with_llm(month_logs, config, api_config):
+    """使用大模型提炼月度里程碑、研究脉络与下月行动。"""
+    if not api_config.get("api_key"):
+        return {"error": "未配置 API Key"}
+
+    main_lines = list(config.get("main_lines", {}).keys())
+    directions = list(config.get("directions", {}).keys())
+    logs_text = "\n\n".join(f"【{log['date']}】\n{log['raw_text']}" for log in month_logs)
+    truncation_note = "\n（内容过长，已截取到安全上限）"
+    if len(logs_text) > MAX_LOG_CHARS:
+        logs_text = logs_text[:MAX_LOG_CHARS - len(truncation_note)] + truncation_note
+
+    valid, message = _validate_request(logs_text, api_config)
+    if not valid:
+        return {"error": message}
+
+    system_prompt = f"""你是科研月度复盘助手。请根据一个月的真实日志提炼阶段里程碑、证据、风险与下月计划，不得编造未记录的数据。
+
+研究主线候选：{', '.join(main_lines)}
+研究方向候选：{', '.join(directions)}
+
+输出 JSON：
+{{
+  "main_lines": ["主线"],
+  "overall": "月度整体评估，突出阶段演进而非流水账",
+  "milestones": ["可验证的里程碑"],
+  "directions": {{"方向名": {{"points": ["合并后的月度进展"], "notes": ["证据或记录建议"]}}}},
+  "optimization_points": ["风险或待优化项"],
+  "next_plan": ["具体、可执行的下月计划"]
+}}
+
+要求：只使用日志中出现的事实；合并重复活动；优先保留量化结果、代码版本、实验配置和论文产出。"""
+
+    provider = api_config.get("provider", "openai")
+    try:
+        if provider in ("openai", "deepseek", "agnes", "custom"):
+            return _call_openai_compatible(logs_text, system_prompt, api_config, config)
+        if provider == "anthropic":
+            return _call_anthropic(logs_text, system_prompt, api_config, config)
+        return {"error": f"不支持的API类型：{provider}"}
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
 def test_api_connection(api_config):
     """测试API连接是否成功"""
     if not api_config.get("api_key"):
         return False, "未配置API Key"
 
+    valid, message = validate_api_endpoint(api_config.get("base_url", ""), api_config.get("model", ""))
+    if not valid:
+        return False, message
+
     provider = api_config.get("provider", "openai")
 
     try:
-        if provider in ("openai", "deepseek", "custom"):
+        if provider in ("openai", "deepseek", "agnes", "custom"):
             base_url = api_config.get("base_url", "https://api.openai.com/v1")
             model = api_config.get("model", "gpt-4o-mini")
             api_key = api_config.get("api_key", "")
@@ -227,7 +318,7 @@ def test_api_connection(api_config):
                 "max_tokens": 10,
             }
 
-            response = requests.post(url, headers=headers, json=payload, timeout=30)
+            response = requests.post(url, headers=headers, json=payload, timeout=(10, 30), allow_redirects=False)
             response.raise_for_status()
             return True, f"连接成功，模型：{model}"
 
@@ -248,7 +339,7 @@ def test_api_connection(api_config):
                 "messages": [{"role": "user", "content": "测试连接，请回复OK"}],
             }
 
-            response = requests.post(url, headers=headers, json=payload, timeout=30)
+            response = requests.post(url, headers=headers, json=payload, timeout=(10, 30), allow_redirects=False)
             response.raise_for_status()
             return True, f"连接成功，模型：{model}"
 

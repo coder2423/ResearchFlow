@@ -197,14 +197,14 @@ def generate_weekly_report_default(week_logs, config, target_date):
 
 ---
 
-*本报告由 ResearchFlow 自动生成（默认分析）*
+*本报告由 ResearchFlow 研途自动生成（本地可解释分析）*
 """
 
     return md
 
 
-def generate_weekly_report(week_logs, config, target_date, api_config=None):
-    """生成周报：支持大模型或默认分析"""
+def generate_weekly_report(week_logs, config, target_date, api_config=None, return_data=False):
+    """生成周报；return_data=True 时同时返回供 PPT 使用的结构化 AI 结果。"""
     start_date, end_date = get_week_range(target_date)
     week_num = get_week_number(target_date)
 
@@ -214,13 +214,20 @@ def generate_weekly_report(week_logs, config, target_date, api_config=None):
 
         result = analyze_weekly_with_llm(week_logs, config, api_config)
         if result and "error" not in result:
-            return _format_weekly_from_llm(result, week_logs, config, target_date), "大模型API"
+            package = (_format_weekly_from_llm(result, week_logs, config, target_date), "AI 语义分析", result)
+            return package if return_data else package[:2]
         elif result and "error" in result:
             # 回退到默认
-            return generate_weekly_report_default(week_logs, config, target_date), f"默认分析（大模型失败：{result['error']}）"
+            package = (
+                generate_weekly_report_default(week_logs, config, target_date),
+                f"本地分析（AI 失败：{result['error']}）",
+                None,
+            )
+            return package if return_data else package[:2]
 
     # 默认分析
-    return generate_weekly_report_default(week_logs, config, target_date), "默认分析"
+    package = (generate_weekly_report_default(week_logs, config, target_date), "本地可解释分析", None)
+    return package if return_data else package[:2]
 
 
 def _format_weekly_from_llm(summary_data, week_logs, config, target_date):
@@ -312,7 +319,7 @@ def _format_weekly_from_llm(summary_data, week_logs, config, target_date):
 
 ---
 
-*本报告由 ResearchFlow 自动生成（大模型分析）*
+*本报告由 ResearchFlow 研途自动生成（AI 语义分析）*
 """
 
     return md
@@ -326,6 +333,7 @@ def generate_monthly_report(month_logs, config, target_date):
     # 汇总
     all_directions = defaultdict(list)
     all_optimization = []
+    all_plans = []
     main_lines_count = defaultdict(int)
 
     for log in month_logs:
@@ -340,6 +348,7 @@ def generate_monthly_report(month_logs, config, target_date):
                 })
 
         all_optimization.extend(log.get("optimization_points", log.get("problems", [])))
+        all_plans.extend(log.get("next_plan", []))
 
     # 按周分组
     weeks = defaultdict(list)
@@ -418,6 +427,22 @@ def generate_monthly_report(month_logs, config, target_date):
     else:
         md += "- 本月无明显待优化项\n"
 
+    md += """
+
+---
+
+## 📅 下月行动建议
+
+"""
+    if all_plans:
+        seen = set()
+        for plan in all_plans:
+            if plan not in seen:
+                md += f"- {plan}\n"
+                seen.add(plan)
+    else:
+        md += "- 待结合本月复盘制定\n"
+
     md += f"""
 
 ---
@@ -431,9 +456,83 @@ def generate_monthly_report(month_logs, config, target_date):
 
 ---
 
-*本报告由 ResearchFlow 自动生成*
+*本报告由 ResearchFlow 研途自动生成（本地可解释分析）*
 """
 
+    return md
+
+
+def generate_monthly_report_smart(month_logs, config, target_date, api_config=None):
+    """生成月报，并在用户明确选择时调用大模型；失败时安全回退到本地分析。"""
+    if api_config and api_config.get("enabled") and api_config.get("api_key"):
+        from src.llm_analyzer import analyze_monthly_with_llm
+
+        result = analyze_monthly_with_llm(month_logs, config, api_config)
+        if result and "error" not in result:
+            return _format_monthly_from_llm(result, month_logs, target_date), "AI 语义分析", result
+        if result and "error" in result:
+            return (
+                generate_monthly_report(month_logs, config, target_date),
+                f"本地分析（AI 失败：{result['error']}）",
+                None,
+            )
+    return generate_monthly_report(month_logs, config, target_date), "本地可解释分析", None
+
+
+def _format_monthly_from_llm(summary_data, month_logs, target_date):
+    """将结构化 AI 月度分析转换为可下载、可追溯的 Markdown。"""
+    start_date, end_date = get_month_range(target_date)
+    month_str = datetime.strptime(target_date, "%Y-%m-%d").strftime("%Y-%m")
+    main_lines = summary_data.get("main_lines") or [summary_data.get("main_line", "其他")]
+    directions = summary_data.get("directions", {})
+
+    md = f"""# 月报：{month_str}
+
+**时间范围：** {start_date} 至 {end_date}
+**记录天数：** {len(month_logs)} 天
+**分析引擎：** AI 语义分析
+
+---
+
+## 📝 本月整体评估
+
+{summary_data.get('overall', '本月日志已完成结构化汇总。')}
+
+---
+
+## 🎯 研究主线
+
+{chr(10).join(f'- {item}' for item in main_lines)}
+
+---
+
+## 🏁 阶段性里程碑
+
+"""
+    milestones = summary_data.get("milestones", [])
+    md += "\n".join(f"- {item}" for item in milestones) if milestones else "- 暂未识别到明确的可验证里程碑"
+    md += "\n\n---\n\n## 📋 各方向月度进展\n\n"
+    if directions:
+        for name, data in directions.items():
+            md += f"### {name}\n\n"
+            for point in data.get("points", []):
+                md += f"- {point}\n"
+            notes = data.get("notes", [])
+            if notes:
+                md += "\n**证据与记录建议**\n"
+                for note in notes:
+                    md += f"- {note}\n"
+            md += "\n"
+    else:
+        md += "本月未识别到明确的研究方向。\n"
+
+    md += "\n---\n\n## ⚠️ 风险与待优化项\n\n"
+    risks = summary_data.get("optimization_points", [])
+    md += "\n".join(f"- {item}" for item in risks) if risks else "- 暂无明确风险记录"
+    md += "\n\n---\n\n## 📅 下月行动计划\n\n"
+    plans = summary_data.get("next_plan", [])
+    md += "\n".join(f"- {item}" for item in plans) if plans else "- 待结合月度复盘制定"
+    md += "\n\n---\n\n*本报告由 ResearchFlow 研途生成（AI 语义分析，结论请人工复核）*\n"
     return md
 
 
